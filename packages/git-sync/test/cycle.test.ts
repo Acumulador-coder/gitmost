@@ -72,6 +72,22 @@ function baseDeps(vault: any, over: Partial<RunCycleDeps> = {}): RunCycleDeps {
 }
 
 describe("runCycle (composition)", () => {
+  it("runs prepareVault in a SAFE order: ensureRepo -> clearStaleGitLocks -> ensureMainBranch", async () => {
+    // clearStaleGitLocks needs the repo ensureRepo makes, and runs before
+    // ensureMainBranch, which a stale refs/heads/main.lock or HEAD.lock blocks.
+    const vault = fakeVault();
+
+    const res = await runCycle(baseDeps(vault));
+    expect(res.ran).toBe(true);
+
+    const i = (name: string) => vault.order.indexOf(name);
+    expect(i("ensureRepo")).toBeGreaterThanOrEqual(0);
+    expect(i("clearStaleGitLocks")).toBeGreaterThanOrEqual(0);
+    expect(i("ensureMainBranch")).toBeGreaterThanOrEqual(0);
+    expect(i("ensureRepo")).toBeLessThan(i("clearStaleGitLocks"));
+    expect(i("clearStaleGitLocks")).toBeLessThan(i("ensureMainBranch"));
+  });
+
   it("runs a SINGLE push planning pass (no dry-run; the delete-cap hook is gone)", async () => {
     const vault = fakeVault();
     const deps = baseDeps(vault);
@@ -79,8 +95,9 @@ describe("runCycle (composition)", () => {
     const res = await runCycle(deps);
     expect(res.ran).toBe(true);
     // There is exactly one runPush (the apply) — no separate dry-run pass.
-    // diffNameStatus is read once per runPush; assert a single planning pass.
-    expect(vault.diffNameStatus).toHaveBeenCalledTimes(1);
+    // runPush diffs from the last export once; the other diff, from `main`,
+    // counts the export commit's edits for its subject.
+    expect(vault.diffNameStatus.mock.calls.map(([from]) => from)).toEqual(["base0", "main0"]);
   });
 
   it("throws on a PRE-aborted signal BEFORE the apply (first write phase)", async () => {

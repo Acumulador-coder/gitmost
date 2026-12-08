@@ -10,6 +10,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- MCP page results (`getPage`, `createPage`, `getPageContext`, `search`, `listPages`) include
+  `url`, a working link to the page, so an agent can hand it to a person as is.
+- Metric `git_sync_cycle_duration_seconds{result}`: how long each git sync cycle takes, ok or failed.
+
+### Changed
+
+- Git sync names its commits by what changed in the wiki: `docmost: edit N page(s)`,
+  `docmost: delete N page(s)` or both, instead of `docmost: export N page(s)`.
+- The editor's dictation mic moved from under the page title to the page header, so it stays on
+  screen on a long page, and Cmd/Ctrl+Shift+D pressed while typing in the page text starts
+  dictation at the caret and stops it.
+- On a phone-width screen the page header shows Share and Comments as icons without labels, so
+  the table of contents and the page menu fit on screen.
+
+### Fixed
+
+- `sharePage` and `listShares` in the server MCP and the in-app agent returned public links to the
+  internal `http://127.0.0.1:3000` instead of `APP_URL`.
+- Voice dictation no longer stops on its own after two minutes (a non-streaming recording is
+  stopped and transcribed after 20 minutes, to stay under the 25 MB upload limit) and keeps the
+  phone screen on while recording. Audio that the server failed to transcribe is retried and then
+  kept: the mic turns into "Retry transcription" and "Discard recording" buttons instead of losing
+  the recording, and the retried text lands where dictation started even if you edited the page
+  above it meanwhile. In streaming dictation, Stop pressed mid-sentence transcribes that last
+  phrase, and a fragment that failed to transcribe holds its place in the text until it is retried
+  or discarded.
+- Rate-limited routes are no longer all capped at 5 requests per minute: every limit applied to
+  every limited route at once, so the strictest one (the public-share assistant's 5 per minute)
+  cut voice transcription with "Too many requests" after five phrases and blocked it for a minute,
+  and capped the AI chat, page template lookups, API keys and sign-in the same way. Each route now
+  counts only its own limit; voice transcription allows 60 requests per minute per user.
+- Git sync no longer stalls the server's HTTP and MCP requests for seconds at a time: a check of a
+  space where nothing changed runs no git at all, and the sync's own git commands now run in a
+  small helper process instead of being started by the server process itself.
+  `POST /api/git-sync/trigger` always runs a full sync.
+- MCP clients that stay connected for hours no longer lose the wiki tools: a request on a session
+  the server has dropped (idle for 30 minutes, or opened before a restart) now gets `404 Session not
+  found`, as the MCP spec requires, so the client opens a new session. It used to get `400`, and
+  clients such as ZeroClaw then failed every tool call until restarted.
+- Search answers about half a second sooner, and AI requests no longer stall the server: a stored
+  provider API key is decrypted once per process instead of on every request (each decryption
+  blocked the server for ~120 ms, up to three per search), and the semantic-search coverage numbers are
+  refreshed in the background instead of making a search wait for them.
+
 ## [1.0.1] - 2026-10-12
 
 The 1.0.0 code with release images: the `v1.0.0` tag was pushed, but a failing integration test
