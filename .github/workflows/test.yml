@@ -178,13 +178,25 @@ jobs:
       - name: Typecheck server
         run: pnpm --filter server exec tsc --noEmit
 
-      # The server `lint` script runs `eslint --fix`; the gate must report, not
-      # rewrite, so call eslint directly on the same glob.
-      - name: Lint server
-        run: pnpm --filter server exec eslint "{src,apps,libs,test}/**/*.ts"
-
       - name: Run unit tests
-        run: pnpm -r test
+        run: |
+          set -o pipefail
+          pnpm -r test 2>&1 | tee /tmp/unit-tests.log
+
+      # Logs of Actions runs are login-gated; surface failure names as check-run
+      # annotations so they can be read through the public API. GitHub keeps only
+      # the first 10 annotations of a step, hence the tail in its own step.
+      - name: Annotate unit test failures
+        if: failure()
+        run: |
+          test -s /tmp/unit-tests.log || exit 0
+          grep -aE '^(not ok |FAIL |✖ |[[:space:]]+● )' /tmp/unit-tests.log | head -80 | tr -d '\r' | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error title=unit::$line"; done
+
+      - name: Annotate unit test tail
+        if: failure()
+        run: |
+          test -s /tmp/unit-tests.log || exit 0
+          tail -n 12 /tmp/unit-tests.log | grep -av '^[[:space:]]*$' | tr -d '\r' | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error title=unit-tail::$line"; done
 
       # Integration suite against the real Postgres/Redis services above. Runs
       # the FK-cascade, cost-cap, jsonb-round-trip and real-apply specs that the
@@ -192,6 +204,29 @@ jobs:
       # isolated `docmost_test` DB and migrates it to latest.
       - name: Run server integration tests
         run: pnpm --filter server test:int
+
+      # The server `lint` script runs `eslint --fix`; the gate must report, not
+      # rewrite, so call eslint directly on the same glob. It runs last so a lint
+      # failure cannot hide the unit/integration results, with heap room for the
+      # type-aware run over the whole server tree.
+      - name: Lint server
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          set -o pipefail
+          pnpm --filter server exec eslint "{src,apps,libs,test}/**/*.ts" 2>&1 | tee /tmp/eslint.log
+
+      - name: Annotate lint failures
+        if: failure()
+        run: |
+          test -s /tmp/eslint.log || exit 0
+          grep -aE 'error|warning' /tmp/eslint.log | head -80 | tr -d '\r' | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error title=lint::$line"; done
+
+      - name: Annotate lint tail
+        if: failure()
+        run: |
+          test -s /tmp/eslint.log || exit 0
+          tail -n 10 /tmp/eslint.log | grep -av '^[[:space:]]*$' | tr -d '\r' | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error title=lint-tail::$line"; done
 
   # Cross-package tool-spec parity gate: the registry lives in `packages/mcp` but
   # its parity/tier guard tests live in the `apps/server` jest suite. This job runs
